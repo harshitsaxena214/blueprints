@@ -40,7 +40,6 @@ inputs:
     type: STRING
     displayName: Ignored Authors
     defaults: ""
-    required: false
     description: Optional comma-separated list of GitHub logins or author names to exclude from the gate.
 
   - id: slack_channel
@@ -59,7 +58,7 @@ tasks:
   - id: gate_pull_request
     type: io.kestra.plugin.core.flow.If
     description: Run the gate for manual executions and for the pull_request actions opened, synchronize and reopened. Other actions and GitHub ping events are skipped.
-    condition: "{{ (trigger.body ?? null) is null or ((trigger.body.pull_request ?? null) is not null and (trigger.body.action ?? '') in ['opened', 'synchronize', 'reopened']) }}"
+    condition: "{{ (trigger.body ?? null) is null or ((trigger.body.pull_request ?? null) is not null and ['opened', 'synchronize', 'reopened'] contains (trigger.body.action ?? '')) }}"
     then:
       - id: fetch_pull
         type: io.kestra.plugin.core.http.Request
@@ -233,7 +232,6 @@ extend:
     - Core
   subTags:
     - CI/CD & Deployment
-    - GitOps & Flow Sync
     - Policy & Compliance
     - Monitoring & Alerting
   ee: false
