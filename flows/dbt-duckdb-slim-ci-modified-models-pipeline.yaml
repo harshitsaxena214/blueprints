@@ -50,17 +50,12 @@ inputs:
     description: Fail the pipeline if no models are modified or selected.
     defaults: false
 
-variables:
-  repo_url: "{{ (trigger.body is defined and trigger.body.pull_request is defined and (trigger.body.action in ['opened', 'synchronize', 'reopened'])) ? trigger.body.pull_request.head.repo.clone_url : inputs.repository_url }}"
-  base_ref: "{{ (trigger.body is defined and trigger.body.pull_request is defined and (trigger.body.action in ['opened', 'synchronize', 'reopened'])) ? trigger.body.pull_request.base.ref : inputs.base_ref }}"
-  head_ref: "{{ (trigger.body is defined and trigger.body.pull_request is defined and (trigger.body.action in ['opened', 'synchronize', 'reopened'])) ? trigger.body.pull_request.head.ref : inputs.head_ref }}"
-
 triggers:
   - id: github_pr_webhook
     type: io.kestra.plugin.core.trigger.Webhook
     description: Trigger Slim CI runs automatically from GitHub pull_request webhook events.
     key: "{{ secret('DBT_SLIM_CI_WEBHOOK_KEY') }}"
-    when: "{{ (trigger.body.action ?? '') in ['opened', 'synchronize', 'reopened'] }}"
+    when: "{{ ['opened', 'synchronize', 'reopened'] contains (trigger.body.action ?? '') }}"
     inputs:
       repository_url: "{{ trigger.body.pull_request.head.repo.clone_url }}"
       base_ref: "{{ trigger.body.pull_request.base.ref }}"
@@ -70,8 +65,8 @@ tasks:
   - id: validate_request
     type: io.kestra.plugin.core.flow.If
     description: Validate repository URL and git ref values before executing git clones or container commands.
-    condition: "{{ vars.repo_url startsWith 'https://' and not (vars.repo_url contains ' ') and not (vars.repo_url contains ';') and not (vars.repo_url contains '&') and not (vars.repo_url contains '|') and not (vars.repo_url contains '`') and not (vars.repo_url contains '$') and not (vars.base_ref contains ' ') and not (vars.base_ref contains ';') and not (vars.base_ref contains '&') and not (vars.base_ref contains '|') and not (vars.base_ref contains '`') and not (vars.base_ref contains '$') and not (vars.head_ref contains ' ') and not (vars.head_ref contains ';') and not (vars.head_ref contains '&') and not (vars.head_ref contains '|') and not (vars.head_ref contains '`') and not (vars.head_ref contains '$') }}"
-    else:
+    condition: "{{ not (inputs.repository_url startsWith 'https://' and not (inputs.repository_url contains ' ') and not (inputs.repository_url contains ';') and not (inputs.repository_url contains '&') and not (inputs.repository_url contains '|') and not (inputs.repository_url contains '`') and not (inputs.repository_url contains '$') and not (inputs.base_ref contains ' ') and not (inputs.base_ref contains ';') and not (inputs.base_ref contains '&') and not (inputs.base_ref contains '|') and not (inputs.base_ref contains '`') and not (inputs.base_ref contains '$') and not (inputs.head_ref contains ' ') and not (inputs.head_ref contains ';') and not (inputs.head_ref contains '&') and not (inputs.head_ref contains '|') and not (inputs.head_ref contains '`') and not (inputs.head_ref contains '$')) }}"
+    then:
       - id: reject_invalid_request
         type: io.kestra.plugin.core.execution.Fail
         errorMessage: "Request rejected: repository_url must use HTTPS and git refs must not contain spaces or shell metacharacters."
@@ -83,8 +78,8 @@ tasks:
       - id: clone_base
         type: io.kestra.plugin.git.Clone
         description: Clone the baseline reference into the base subdirectory.
-        url: "{{ vars.repo_url }}"
-        branch: "{{ vars.base_ref }}"
+        url: "{{ inputs.repository_url }}"
+        branch: "{{ inputs.base_ref }}"
         directory: base
         retry:
           type: exponential
@@ -95,8 +90,8 @@ tasks:
       - id: clone_head
         type: io.kestra.plugin.git.Clone
         description: Clone the candidate pull request reference into the head subdirectory.
-        url: "{{ vars.repo_url }}"
-        branch: "{{ vars.head_ref }}"
+        url: "{{ inputs.repository_url }}"
+        branch: "{{ inputs.head_ref }}"
         directory: head
         retry:
           type: exponential
@@ -170,7 +165,7 @@ tasks:
 
             BUILD_EXIT_CODE=0
             if [ "$SELECTED_MODELS" -eq 0 ]; then
-              echo "Zero models modified between baseline ({{ vars.base_ref }}) and candidate ({{ vars.head_ref }})."
+              echo "Zero models modified between baseline ({{ inputs.base_ref }}) and candidate ({{ inputs.head_ref }})."
               cat <<'EOF' > target/run_results.json
             {
               "metadata": {"dbt_version": "1.8.0"},
@@ -236,7 +231,7 @@ tasks:
       skip_count: >-
         {{ (fromJson(read(outputs.slim_ci_pipeline.outputFiles['run_results.json'])).results | jq('[.[] | select(.status == "skipped")] | length')) | first | number }}
       total_execution_time: >-
-        {{ (fromJson(read(outputs.slim_ci_pipeline.outputFiles['run_results.json'])).elapsed_time // 0.0) | number }}
+        {{ (fromJson(read(outputs.slim_ci_pipeline.outputFiles['run_results.json'])).elapsed_time ?? 0.0) | number }}
       failed_unique_ids: >-
         {{ (fromJson(read(outputs.slim_ci_pipeline.outputFiles['run_results.json'])).results | jq('[.[] | select(.status == "fail" or .status == "error") | .unique_id]')) | first }}
 
@@ -245,7 +240,7 @@ tasks:
     description: Emit structured log summary of the Slim CI run results.
     message: |
       dbt Slim CI Summary:
-      - Repository: {{ vars.repo_url }} (Base: {{ vars.base_ref }}, Head: {{ vars.head_ref }})
+      - Repository: {{ inputs.repository_url }} (Base: {{ inputs.base_ref }}, Head: {{ inputs.head_ref }})
       - Models: in_project={{ outputs.report.values.models_in_project }}, selected={{ outputs.report.values.models_selected }}, skipped={{ outputs.report.values.models_skipped }}
       - Results: pass={{ outputs.report.values.pass_count }}, fail={{ outputs.report.values.fail_count }}, error={{ outputs.report.values.error_count }}, skip={{ outputs.report.values.skip_count }}
       - Total execution time: {{ outputs.report.values.total_execution_time }}s
@@ -276,7 +271,7 @@ extend:
     3. `workspace` (`io.kestra.plugin.core.flow.WorkingDirectory`) encapsulates all Git and dbt tasks in a shared filesystem.
     4. `clone_base` and `clone_head` (`io.kestra.plugin.git.Clone`) clone the baseline branch and pull request branch into separate `base` and `head` subdirectories, with exponential retry policies for network resilience.
     5. `build_baseline` (`io.kestra.plugin.dbt.cli.DbtCLI`) runs inside the official `ghcr.io/kestra-io/dbt-duckdb:latest` container, executing `dbt deps` (if packages exist), `dbt seed`, `dbt build`, and `dbt parse` in the base directory. This produces the baseline DuckDB database file and `base/target/manifest.json`.
-    6. `run_slim_ci` (`io.kestra.plugin.dbt.cli.DbtCLI`) copies the compiled baseline DuckDB database to the `head` workspace so unchanged upstream tables already exist. It runs `dbt parse` on the candidate code and inspects the state comparison with `dbt ls --select state:modified+ --state <base target dir>`. If zero models changed, it finishes cleanly (or fails if `fail_on_zero_selection` is true). If changes exist, it builds only modified models and downstream dependencies with `dbt build --select state:modified+ --state <base target dir>`.
+    6. `slim_ci_pipeline` (`io.kestra.plugin.dbt.cli.DbtCLI`) copies the compiled baseline DuckDB database to the `head` workspace so unchanged upstream tables already exist. It runs `dbt parse` on the candidate code and inspects the state comparison with `dbt ls --select state:modified+ --state <base target dir>`. If zero models changed, it finishes cleanly (or fails if `fail_on_zero_selection` is true). If changes exist, it builds only modified models and downstream dependencies with `dbt build --select state:modified+ --state <base target dir>`.
     7. `report` (`io.kestra.plugin.core.output.OutputValues`) extracts metrics from `ci_summary.json` and `run_results.json`: models in project, models selected, models skipped, pass/fail/error/skip counts, execution duration, and failed unique IDs.
     8. `log_summary` (`io.kestra.plugin.core.log.Log`) prints the structured run brief, and `assert_clean_run` (`io.kestra.plugin.core.flow.If`) halts the pipeline with `io.kestra.plugin.core.execution.Fail` if any selected model or data test failed.
 
