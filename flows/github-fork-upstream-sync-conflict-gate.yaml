@@ -9,7 +9,7 @@ inputs:
   - id: fork_repository
     type: STRING
     displayName: Fork Repository
-    defaults: "harshitsaxena214/blueprints"
+    defaults: "my-org/my-fork"
     description: GitHub fork to keep in sync, in owner/repo format. The upstream repository is read from the fork's parent, so it is never typed in by hand.
     validator: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
 
@@ -23,13 +23,13 @@ inputs:
   - id: dry_run
     type: BOOL
     displayName: Dry Run
-    defaults: false
-    description: When true, only report how many upstream commits the fork is missing. Nothing is merged and no issue is opened.
+    defaults: true
+    description: When true (the default for manual runs), only report how many upstream commits the fork is missing. Nothing is merged and no issue is opened. The daily schedule sets it to false.
 
   - id: issue_repository
     type: STRING
     displayName: Conflict Issue Repository
-    defaults: "harshitsaxena214/blueprints"
+    defaults: "my-org/my-fork"
     description: Repository where the sync conflict issue is opened. Forks have Issues turned off by default, in which case the issue step is skipped with a warning and Slack carries the alert.
     validator: "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
 
@@ -64,6 +64,8 @@ triggers:
     description: Check the fork every day at 06:00 UTC. Shipped disabled; enable it once a dry run looks right for your fork.
     cron: "0 6 * * *"
     disabled: true
+    inputs:
+      dry_run: false
 
 tasks:
   - id: get_fork
@@ -280,7 +282,7 @@ extend:
 
     ## How it works
 
-    1. `daily_sync` (`io.kestra.plugin.core.trigger.Schedule`) runs every day at 06:00 UTC. It is shipped disabled; manual runs work with the default inputs.
+    1. `daily_sync` (`io.kestra.plugin.core.trigger.Schedule`) runs every day at 06:00 UTC. It is shipped disabled and sets `dry_run` to false. Manual runs default to a dry run.
     2. `get_fork` reads the repository with `io.kestra.plugin.core.http.Request`. `require_fork` fails the execution when it is not a fork, and `resolve_upstream` takes the parent repository from the response.
     3. `compare_with_upstream` calls `GET /repos/{fork}/compare/{branch}...{upstream_owner}:{branch}`. `measure_lag` extracts how many upstream commits the fork is missing and builds a short commit list.
     4. `sync_if_behind` (`io.kestra.plugin.core.flow.If`) ends quietly when nothing is missing. In dry run mode it only logs the lag.
@@ -318,10 +320,10 @@ extend:
     ## Quick start
 
     1. Add `GITHUB_TOKEN` and `SLACK_WEBHOOK_URL` to the namespace secrets.
-    2. Import the blueprint and run it with `dry_run` set to true to see how far behind the fork is.
+    2. Import the blueprint, replace the `my-org/my-fork` placeholders with your fork, and run it. `dry_run` defaults to true, so it only reports how far behind the fork is.
     3. Run it again with `dry_run` set to false and confirm the fork branch now matches the upstream.
     4. To test the conflict path, commit a change to the same lines on the fork and upstream, then run it again.
-    5. Remove `disabled: true` from `daily_sync` to start the daily schedule.
+    5. Set your fork as the input defaults, then remove `disabled: true` from `daily_sync` to start the daily schedule.
 
     ## How to extend
 
